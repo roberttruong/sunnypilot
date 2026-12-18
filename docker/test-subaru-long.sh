@@ -30,6 +30,7 @@ echo "*** safety static analysis (MISRA)"
 if [[ -n "$SKIP_MISRA" ]]; then
   echo "skipped (SKIP_MISRA set)"
 else
+  trap 'rm -rf "$ROOT/opendbc_repo/.venv"' EXIT
   opendbc/safety/tests/misra/test_misra.sh
 fi
 

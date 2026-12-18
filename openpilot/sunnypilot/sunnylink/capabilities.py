@@ -99,15 +99,16 @@ def _resolve_brand_capabilities(caps: dict, bundle_platform: str, CP) -> None:
       caps["hyundai_alpha_long_available"] = bool(CP.alphaLongitudinalAvailable)
 
   elif brand == "subaru":
+    has_long = caps.get("has_longitudinal_control", False)
     if bundle_platform:
       try:
         flags = SUBARU_CAR[bundle_platform].config.flags
-        caps["subaru_has_sng"] = not bool(flags & (SubaruFlags.GLOBAL_GEN2 | SubaruFlags.HYBRID))
+        caps["subaru_has_sng"] = (not has_long) and not bool(flags & (SubaruFlags.GLOBAL_GEN2 | SubaruFlags.HYBRID))
         caps["has_stop_and_go"] = caps["subaru_has_sng"]
       except KeyError:
         cloudlog.exception(f"capabilities: unknown subaru platform {bundle_platform!r}")
     elif CP is not None:
-      caps["subaru_has_sng"] = not bool(CP.flags & (SubaruFlags.GLOBAL_GEN2 | SubaruFlags.HYBRID))
+      caps["subaru_has_sng"] = (not has_long) and not bool(CP.flags & (SubaruFlags.GLOBAL_GEN2 | SubaruFlags.HYBRID))
       caps["has_stop_and_go"] = caps["subaru_has_sng"]
 
 

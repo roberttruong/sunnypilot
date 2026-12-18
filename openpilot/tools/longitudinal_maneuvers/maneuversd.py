@@ -209,7 +209,7 @@ def main():
   sm = messaging.SubMaster(['carState', 'carControl', 'controlsState', 'selfdriveState', 'modelV2'], poll='modelV2')
   pm = messaging.PubMaster(['longitudinalPlan', 'longitudinalPlanSP', 'driverAssistance', 'alertDebug'])
 
-  maneuver_set = params.get("LongitudinalManeuverSet") or "stock"
+  maneuver_set = (params.get("LongitudinalManeuverSet") or "stock").strip() or "stock"
   if maneuver_set not in MANEUVER_SETS:
     cloudlog.warning(f"unknown LongitudinalManeuverSet {maneuver_set!r}, using stock")
     maneuver_set = "stock"
@@ -238,7 +238,7 @@ def main():
       if maneuver.active:
         alert_msg.alertDebug.alertText1 = f'Maneuver Active: {accel:0.2f} m/s^2'
       else:
-        alert_msg.alertDebug.alertText1 = f'Setting up to {maneuver.initial_speed * CV.MS_TO_MPH:0.2f} mph'
+        alert_msg.alertDebug.alertText1 = f'Setting up ({maneuver_set}) to {maneuver.initial_speed * CV.MS_TO_MPH:0.2f} mph'
       alert_msg.alertDebug.alertText2 = f'{maneuver.description}'
     else:
       alert_msg.alertDebug.alertText1 = 'Maneuvers Finished'

@@ -29,6 +29,8 @@ class SubaruSettings(BrandSettings):
   def stop_and_go_disabled_msg(self):
     if not self.has_stop_and_go:
       return tr("This feature is currently not available on this platform.")
+    elif ui_state.has_longitudinal_control:
+      return tr("This feature is unavailable while sunnypilot Longitudinal Control (Alpha) is enabled.")
     elif not ui_state.is_offroad():
       return tr("Enable \"Always Offroad\" in Device panel, or turn vehicle off to toggle.")
     return ""
@@ -50,5 +52,5 @@ class SubaruSettings(BrandSettings):
     ]
 
     for toggle, desc in zip([self.stop_and_go_toggle, self.stop_and_go_manual_parking_brake_toggle], descriptions, strict=True):
-      toggle.action_item.set_enabled(self.has_stop_and_go and ui_state.is_offroad())
+      toggle.action_item.set_enabled(self.has_stop_and_go and not ui_state.has_longitudinal_control and ui_state.is_offroad())
       toggle.set_description(f"<b>{disabled_msg}</b><br><br>{desc}" if disabled_msg else desc)

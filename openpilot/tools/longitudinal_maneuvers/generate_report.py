@@ -41,11 +41,20 @@ def report(platform, route, _description, CP, ID, maneuvers):
     builder.append("<div style='border-top: 1px solid #000; margin: 20px 0;'></div>\n")
     builder.append(f"<h2>{description}</h2>\n")
     for run, msgs in enumerate(runs):
-      t_carControl, carControl = zip(*[(m.logMonoTime, m.carControl) for m in msgs if m.which() == 'carControl'], strict=True)
-      t_carOutput, carOutput = zip(*[(m.logMonoTime, m.carOutput) for m in msgs if m.which() == 'carOutput'], strict=True)
-      t_carState, carState = zip(*[(m.logMonoTime, m.carState) for m in msgs if m.which() == 'carState'], strict=True)
-      t_deviceMotion, deviceMotion = zip(*[(m.logMonoTime, m.deviceMotion) for m in msgs if m.which() == 'deviceMotion'], strict=True)
-      t_longitudinalPlan, longitudinalPlan = zip(*[(m.logMonoTime, m.longitudinalPlan) for m in msgs if m.which() == 'longitudinalPlan'], strict=True)
+      carControl_pairs = [(m.logMonoTime, m.carControl) for m in msgs if m.which() == 'carControl']
+      carOutput_pairs = [(m.logMonoTime, m.carOutput) for m in msgs if m.which() == 'carOutput']
+      carState_pairs = [(m.logMonoTime, m.carState) for m in msgs if m.which() == 'carState']
+      deviceMotion_pairs = [(m.logMonoTime, m.deviceMotion) for m in msgs if m.which() == 'deviceMotion']
+      longPlan_pairs = [(m.logMonoTime, m.longitudinalPlan) for m in msgs if m.which() == 'longitudinalPlan']
+      if not all((carControl_pairs, carOutput_pairs, carState_pairs, deviceMotion_pairs, longPlan_pairs)):
+        print(f'  skipping truncated run #{run + 1} (missing required log streams)')
+        continue
+
+      t_carControl, carControl = zip(*carControl_pairs, strict=True)
+      t_carOutput, carOutput = zip(*carOutput_pairs, strict=True)
+      t_carState, carState = zip(*carState_pairs, strict=True)
+      t_deviceMotion, deviceMotion = zip(*deviceMotion_pairs, strict=True)
+      t_longitudinalPlan, longitudinalPlan = zip(*longPlan_pairs, strict=True)
 
       # make time relative seconds
       t_carControl = [(t - t_carControl[0]) / 1e9 for t in t_carControl]
@@ -69,18 +78,22 @@ def report(platform, route, _description, CP, ID, maneuvers):
       builder.append(f'<h3 style="font-weight: normal">Initial aTarget: {round(aTarget, 2)} m/s^2')
 
       # Localizer is noisy, require two consecutive 20Hz frames above threshold
-      prev_crossed = False
-      for t, lp in zip(t_deviceMotion, deviceMotion, strict=True):
-        crossed = (0 < aTarget < lp.accelerationDevice.x) or (0 > aTarget > lp.accelerationDevice.x)
-        if crossed and prev_crossed:
-          builder.append(f', <strong>crossed in {t:.3f}s</strong>')
-          target_cross_time = t
-          if maneuver_valid:
-            target_cross_times[description].append(t)
-          break
-        prev_crossed = crossed
+      if abs(aTarget) < 0.05:
+        drift = carState[-1].vEgo - carState[0].vEgo
+        builder.append(f', <strong>hold speed (drift {drift:+.2f} m/s)</strong>')
       else:
-        builder.append(', <strong>not crossed</strong>')
+        prev_crossed = False
+        for t, lp in zip(t_deviceMotion, deviceMotion, strict=True):
+          crossed = (0 < aTarget < lp.accelerationDevice.x) or (0 > aTarget > lp.accelerationDevice.x)
+          if crossed and prev_crossed:
+            builder.append(f', <strong>crossed in {t:.3f}s</strong>')
+            target_cross_time = t
+            if maneuver_valid:
+              target_cross_times[description].append(t)
+            break
+          prev_crossed = crossed
+        else:
+          builder.append(', <strong>not crossed</strong>')
       builder.append('</h3>')
 
       pitches = [math.degrees(m.orientationNED[1]) for m in carControl]
@@ -179,10 +192,16 @@ if __name__ == '__main__':
   args = parser.parse_args()
 
   if '/' in args.route or '|' in args.route:
-    lr = LogReader(args.route)
+    lr = LogReader(args.route, sort_by_time=True)
   else:
-    segs = [seg for seg in os.listdir(Paths.log_root()) if args.route in seg]
-    lr = LogReader([os.path.join(Paths.log_root(), seg, 'rlog.zst') for seg in segs])
+    segs = sorted(
+      (seg for seg in os.listdir(Paths.log_root())
+       if args.route in seg and os.path.isfile(os.path.join(Paths.log_root(), seg, 'rlog.zst'))),
+      key=lambda s: int(s.rsplit('--', 1)[-1]) if s.rsplit('--', 1)[-1].isdigit() else 0,
+    )
+    if not segs:
+      raise FileNotFoundError(f'no local rlog.zst segments matching {args.route!r} in {Paths.log_root()}')
+    lr = LogReader([os.path.join(Paths.log_root(), seg, 'rlog.zst') for seg in segs], sort_by_time=True)
 
   CP = lr.first('carParams')
   ID = lr.first('initData')

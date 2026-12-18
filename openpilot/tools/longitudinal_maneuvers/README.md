@@ -56,12 +56,14 @@ You can reach out on [Discord](https://discord.comma.ai) if you have any questio
 | `stock` | stop, start, creep, ±1 m/s² and −3.5 / +2 m/s² steps from 20 mph | empty parking lot |
 | `subaru_highway` | start and creep from stop, hold speed and ±0.5 to ±2 m/s² steps at 45 mph, hold and +0.5 m/s² at 65 mph | long, empty, straight road where those speeds are legal |
 
-Set it with the device on and the car off (`LongitudinalManeuverMode` is cleared when openpilot starts and when the car goes offroad, so set both just before starting the car):
+Set it with the device on and the car off (both `LongitudinalManeuverMode` and `LongitudinalManeuverSet` clear when openpilot starts and when the car goes offroad, so set both just before starting the car):
 
 ```sh
 echo -n subaru_highway > /data/params/d/LongitudinalManeuverSet
 echo -n 1 > /data/params/d/LongitudinalManeuverMode
 ```
+
+**Note for Subaru Global Gen1 (`pcmCruise=True`):** Stock EyeSight may refuse to engage via "Set" while stopped with no lead car. Engage above ~20 mph and let `maneuversd` bring the car to a stop for the 0 mph launch/creep maneuvers; press Cancel to pause and Resume when repositioned between speed bands.
 
 ### Subaru report
 
