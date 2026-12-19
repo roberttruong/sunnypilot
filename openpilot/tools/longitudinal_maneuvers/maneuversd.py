@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
+import math
 import numpy as np
 from dataclasses import dataclass
 
+from opendbc.car.structs import car
+from opendbc.car.subaru.values import SubaruFlags
 from openpilot.cereal import messaging
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
@@ -77,6 +80,15 @@ class Maneuver:
     self._active = False
     self._action_frames = 0
     self._action_index = 0
+
+  @property
+  def top_speed(self) -> float:
+    speed = top = self.initial_speed
+    for action in self.actions:
+      for frame in range(int(action.time_bp[-1] / DT_MDL) + 1):
+        speed = max(speed + float(np.interp(frame * DT_MDL, action.time_bp, action.accel_bp)) * DT_MDL, 0.)
+        top = max(top, speed)
+    return top
 
   @property
   def finished(self):
@@ -204,7 +216,9 @@ MANEUVER_SETS = {
 def main():
   params = Params()
   cloudlog.info("maneuversd is waiting for CarParams")
-  params.get("CarParams", block=True)
+  CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
+  # Subaru's camera stays in the loop: it brakes for its own set speed, and faults when the car does not slow
+  holds_set_speed = CP.brand == "subaru" and not (CP.flags & SubaruFlags.DISABLE_EYESIGHT)
 
   sm = messaging.SubMaster(['carState', 'carControl', 'controlsState', 'selfdriveState', 'modelV2'], poll='modelV2')
   pm = messaging.PubMaster(['longitudinalPlan', 'longitudinalPlanSP', 'driverAssistance', 'alertDebug'])
@@ -213,7 +227,8 @@ def main():
   if maneuver_set not in MANEUVER_SETS:
     cloudlog.warning(f"unknown LongitudinalManeuverSet {maneuver_set!r}, using stock")
     maneuver_set = "stock"
-  maneuvers = iter(MANEUVER_SETS[maneuver_set])
+  active_maneuvers = MANEUVER_SETS[maneuver_set]
+  maneuvers = iter(active_maneuvers)
   maneuver = None
 
   while True:
@@ -233,10 +248,25 @@ def main():
     v_ego = max(sm['carState'].vEgo, 0)
 
     if maneuver is not None:
-      accel = maneuver.get_accel(v_ego, sm['carControl'].longActive, sm['carState'].standstill, sm['carState'].cruiseState.standstill)
+      # Per-maneuver required set speed with +2 m/s overshoot margin so lower-speed maneuvers aren't blocked
+      # by later highway maneuvers, and never accelerate past the camera's current cruise set speed while waiting.
+      cruise_speed = sm['carState'].cruiseState.speed
+      req_speed = maneuver.top_speed + 2.0
+      set_speed_low = holds_set_speed and sm['carControl'].longActive and cruise_speed < req_speed
+      if set_speed_low:
+        if maneuver.active:
+          maneuver.reset()
+        maneuver._ready_cnt = 0
+        target_speed = min(maneuver.initial_speed, cruise_speed)
+        accel = min(max(target_speed - v_ego, -2.), 2.)
+      else:
+        accel = maneuver.get_accel(v_ego, sm['carControl'].longActive, sm['carState'].standstill,
+                                   sm['carState'].cruiseState.standstill)
 
       if maneuver.active:
         alert_msg.alertDebug.alertText1 = f'Maneuver Active: {accel:0.2f} m/s^2'
+      elif set_speed_low:
+        alert_msg.alertDebug.alertText1 = f'Raise set speed above {math.ceil(req_speed * CV.MS_TO_MPH)} mph ({math.ceil(req_speed * CV.MS_TO_KPH)} km/h)'
       else:
         alert_msg.alertDebug.alertText1 = f'Setting up ({maneuver_set}) to {maneuver.initial_speed * CV.MS_TO_MPH:0.2f} mph'
       alert_msg.alertDebug.alertText2 = f'{maneuver.description}'

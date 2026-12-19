@@ -3,6 +3,7 @@ from opendbc.car.structs import car
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.interfaces import MAX_CTRL_SPEED
+from opendbc.car.subaru.values import SubaruFlags
 from opendbc.car.toyota.values import ToyotaFlags
 
 from openpilot.selfdrive.selfdrived.events import Events
@@ -12,21 +13,27 @@ GearShifter = structs.CarState.GearShifter
 EventName = log.OnroadEvent.EventName
 NetworkLocation = structs.CarParams.NetworkLocation
 
+# The Subaru EPS fades a high-angle cut over about 0.4 s (bench).
+SUBARU_CUT_FADE_FRAMES = int(0.5 / DT_CTRL)
+SUBARU_CUT_HOLD_TORQUE = 40
+
 
 class CarEvents:
   def __init__(self, CP: structs.CarParams):
     self.CP = CP
 
     self.steering_unpressed = 0
+    self.steering_unheld = 0
+    self.steer_fault_frames = 0
     self.low_speed_alert = False
     self.no_steer_warning = False
     self.silent_steer_warning = True
 
-  def update(self, CS: car.CarState, CS_prev: car.CarState, CC: car.CarControl):
+  def update(self, CS: car.CarState, CS_prev: car.CarState, CC: car.CarControl, high_angle_cut: bool = False):
     if self.CP.brand in ('body', 'mock'):
       return Events()
 
-    events = self.create_common_events(CS, CS_prev)
+    events = self.create_common_events(CS, CS_prev, high_angle_cut=high_angle_cut)
 
     if self.CP.brand == 'chrysler':
       # Low speed steer alert hysteresis logic
@@ -96,7 +103,11 @@ class CarEvents:
 
     return events
 
-  def create_common_events(self, CS: structs.CarState, CS_prev: car.CarState):
+  def expected_steer_cut(self, high_angle_cut: bool) -> bool:
+    # Only suppress when opendbc's own high-angle guard explicitly triggered the cut; genuine EPS Steer_Warning faults alert normally
+    return self.CP.brand == 'subaru' and bool(self.CP.flags & SubaruFlags.STEER_RATE_LIMITED) and high_angle_cut
+
+  def create_common_events(self, CS: structs.CarState, CS_prev: car.CarState, high_angle_cut: bool = False):
     events = Events()
 
     CI = interfaces[self.CP.carFingerprint]
@@ -164,8 +175,17 @@ class CarEvents:
 
     # Handle permanent and temporary steering faults
     self.steering_unpressed = 0 if CS.steeringPressed else self.steering_unpressed + 1
+    self.steering_unheld = 0 if abs(CS.steeringTorque) > SUBARU_CUT_HOLD_TORQUE else self.steering_unheld + 1
+    self.steer_fault_frames = self.steer_fault_frames + 1 if CS.steerFaultTemporary else 0
     if CS.steerFaultTemporary:
-      if CS.steeringPressed and (not CS_prev.steerFaultTemporary or self.no_steer_warning):
+      if self.expected_steer_cut(high_angle_cut):
+        # Keep silent/no_steer flags armed so exiting high_angle_cut while EPS finishes fading never false-fires SOFT_DISABLE
+        self.silent_steer_warning = True
+        if CS.steeringPressed:
+          self.no_steer_warning = True
+        if not CS.standstill and self.steer_fault_frames > SUBARU_CUT_FADE_FRAMES and self.steering_unheld >= int(1.5 / DT_CTRL):
+          events.add(EventName.steerTempUnavailableSilent)
+      elif CS.steeringPressed and (not CS_prev.steerFaultTemporary or self.no_steer_warning):
         self.no_steer_warning = True
       else:
         self.no_steer_warning = False

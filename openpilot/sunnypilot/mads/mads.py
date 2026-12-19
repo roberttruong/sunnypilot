@@ -115,6 +115,8 @@ class ModularAssistiveDrivingSystem:
     elif any(not ps.controlsAllowedLateral for ps in self.selfdrive.sm['pandaStates']
              if ps.safetyModel not in IGNORED_SAFETY_MODES):
       self.lateral_mismatch_counter += 1
+    else:
+      self.lateral_mismatch_counter = 0
 
   def update_events(self, CS: structs.CarState):
     if not self.selfdrive.enabled and self.enabled:
@@ -199,7 +201,10 @@ class ModularAssistiveDrivingSystem:
       if self.state_machine.state == State.paused:
         self.events_sp.add(EventNameSP.silentLkasEnable)
 
-    if self.lateral_mismatch_counter >= 200:
+    # 180 ms (18 frames at 100 Hz) on Subaru: safely above the 10 Hz pandaStates poll period (100 ms),
+    # and below Subaru EPS's ~270 ms permanent LKAS Fault timeout when panda blocks ES_LKAS.
+    mismatch_limit = 18 if self.CP.brand == 'subaru' else 200
+    if self.lateral_mismatch_counter >= mismatch_limit:
       self.events_sp.add(EventNameSP.controlsMismatchLateral)
 
     self.events.remove(EventName.pcmDisable)

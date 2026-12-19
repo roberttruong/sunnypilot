@@ -24,6 +24,7 @@ class DesireHelper:
     self.lane_change_direction = LaneChangeDirection.none
     self.lane_change_timer = 0.0
     self.prev_one_blinker = False
+    self.prev_steer_fault = False
     self.prev_steering_pressed = False
     self.steering_pressed = False
     self.desire = log.Desire.none
@@ -100,7 +101,10 @@ class DesireHelper:
             self.lane_change_state = LaneChangeState.off
             self.lane_change_direction = LaneChangeDirection.none
 
-    self.prev_one_blinker = one_blinker and lateral_active
+    # a steering fault is not a blinker press: keep prev_one_blinker latched across a 1-frame carState/carControl
+    # skew on EPS guard handback so finishing a turn with the blinker on cannot spuriously arm a lane change
+    self.prev_one_blinker = one_blinker and (lateral_active or carstate.steerFaultTemporary or self.prev_steer_fault)
+    self.prev_steer_fault = carstate.steerFaultTemporary
 
     if self.lane_turn_direction != TurnDirection.none:
       self.turn_frames += 1
