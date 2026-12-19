@@ -78,6 +78,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.a_cruise = self.output_a_target
       self.accel_boost.reset()
       self.curve_speed.reset()
+      self.autospeed_ramp_a = None
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -113,18 +114,30 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                               action_t=action_t)
     output_should_stop_mpc = should_stop(v_ego, output_a_target_mpc)
-    curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll)
-    output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
-    output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
     self.a_cruise = get_cruise_accel(v_cruise, self.v_desired_filter.x, self.a_cruise, prev_output_a_target, self.dt, a_cruise_min)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
-    output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
-
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
-                  (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
-                  (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
+                  (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
+
+    if self.autospeed_enabled:
+      curve_offset = self.curve_speed.update(sm['modelV2'], sm['vehicleParameters'].roll)
+      output_a_target_e2e = sm['modelV2'].action.desiredAcceleration + curve_offset
+      output_should_stop_e2e = sm['modelV2'].action.shouldStop
+      output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
+      if self.autospeed_ramp_a is not None:
+        self.autospeed_ramp_a -= 2.0 * self.dt
+        if self.autospeed_ramp_a <= output_a_target_e2e:
+          self.autospeed_ramp_a = None
+        else:
+          output_a_target_e2e = self.autospeed_ramp_a
+          output_should_stop_e2e = output_should_stop_e2e and v_ego < 0.3
+      candidates.append((output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e))
+    else:
+      self.accel_boost.reset()
+      self.curve_speed.reset()
+      self.autospeed_ramp_a = None
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)

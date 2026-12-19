@@ -8,8 +8,11 @@ See the LICENSE.md file in the root directory for more details.
 from openpilot.cereal import messaging, custom
 from opendbc.car import structs
 from openpilot.common.constants import CV
+from openpilot.common.params import Params
+from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAlertsHelper
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
@@ -42,6 +45,10 @@ class LongitudinalPlannerSP:
     self.source = LongitudinalPlanSource.cruise
     self.e2e_alerts_helper = E2EAlertsHelper()
     self.openpilot_longitudinal = CP.openpilotLongitudinalControl
+    self._params = Params()
+    self._param_frame = -1
+    self.autospeed_enabled = bool(self._params.get("AutospeedEnabled", return_default=True))
+    self.autospeed_ramp_a: float | None = None
 
     self.output_v_target = 0.
     self.output_a_target = 0.
@@ -92,7 +99,21 @@ class LongitudinalPlannerSP:
     if scc_curves != isinstance(self.curve_speed, NoCurveSpeed):
       self.curve_speed = NoCurveSpeed() if scc_curves else CurveSpeed(self.dt)
 
+  def _update_autospeed_param(self) -> None:
+    self._param_frame += 1
+    if self._param_frame % int(PARAMS_UPDATE_PERIOD / DT_MDL) == 0:
+      prev = self.autospeed_enabled
+      self.autospeed_enabled = bool(self._params.get("AutospeedEnabled", return_default=True))
+      if prev and not self.autospeed_enabled and hasattr(self, "a_cruise"):
+        # Prevent a sudden upward accel step if disabling Autospeed while e2e was braking/slowing
+        self.a_cruise = min(self.a_cruise, self.output_a_target)
+        self.autospeed_ramp_a = None
+      elif not prev and self.autospeed_enabled:
+        # Ramp e2e deceleration in smoothly if re-enabling Autospeed onroad
+        self.autospeed_ramp_a = self.output_a_target
+
   def update(self, sm: messaging.SubMaster) -> None:
+    self._update_autospeed_param()
     self._update_curve_speed()
 
     self.events_sp.clear()

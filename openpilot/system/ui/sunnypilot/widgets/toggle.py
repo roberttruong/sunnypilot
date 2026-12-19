@@ -21,7 +21,7 @@ class ToggleSP(Toggle):
     self.param_key = param
     self.params = Params()
     if self.param_key:
-      initial_state = self.params.get_bool(self.param_key)
+      initial_state = bool(self.params.get(self.param_key, return_default=True))
     Toggle.__init__(self, initial_state, callback)
 
   def set_rect(self, rect: rl.Rectangle):
