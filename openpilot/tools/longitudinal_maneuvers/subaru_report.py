@@ -124,12 +124,11 @@ def parse_route_maneuvers(lr, dbc: str) -> dict[str, list[dict]]:
         dt = 0.02 if t_prev is None else max(t_sec - t_prev, 1e-3)
         t_prev = t_sec
         if seen_cs:
-          if in_reverse:
-            if standstill:
-              raw_hill = float(np.clip(pt.vl['G_Sensor']['Longitudinal'], -HILL_ACCEL_MAX, HILL_ACCEL_MAX))
-              hill += dt / (HILL_RC + dt) * (raw_hill - hill)
-            else:
-              hill = 0.0
+          if standstill:
+            raw_hill = float(np.clip(pt.vl['G_Sensor']['Longitudinal'], -HILL_ACCEL_MAX, HILL_ACCEL_MAX))
+            hill += dt / (HILL_RC + dt) * (raw_hill - hill)
+          elif in_reverse:
+            hill = 0.0
           else:
             raw_hill = float(np.clip(pt.vl['G_Sensor']['Longitudinal'] - a_ego, -HILL_ACCEL_MAX, HILL_ACCEL_MAX))
             hill += dt / (HILL_RC + dt) * (raw_hill - hill)
@@ -196,7 +195,7 @@ def plot_run(runs, labels):
 
 
 def sanitize_filename(name: str) -> str:
-  return re.sub(r'[^A-Za-z0-9._-]+', '_', name).strip('_')
+  return re.sub(r'[^A-Za-z0-9._-]+', '_', name).strip('_') or 'route'
 
 
 def main():
@@ -257,7 +256,7 @@ def main():
   out_fn = out_dir / f"subaru_{'_vs_'.join(sanitize_filename(r) for r in args.routes)}.html"
   out_fn.write_text(''.join(builder))
   print(f'Report written to {out_fn}')
-  if not args.no_open and (sys.platform != 'linux' or os.environ.get('DISPLAY')):
+  if not args.no_open and (sys.platform != 'linux' or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
     webbrowser.open_new_tab(str(out_fn))
 
 

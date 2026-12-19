@@ -128,6 +128,7 @@ def _resolve_brand_capabilities(caps: dict, bundle_platform: str, CP) -> None:
 
   elif brand == "subaru":
     has_long = caps.get("has_longitudinal_control", False)
+    caps["has_stop_and_go"] = False
     if bundle_platform:
       try:
         flags = SUBARU_CAR[bundle_platform].config.flags

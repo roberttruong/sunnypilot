@@ -5,6 +5,8 @@ import io
 import os
 import math
 import pprint
+import re
+import sys
 import webbrowser
 from collections import defaultdict
 from pathlib import Path
@@ -19,9 +21,10 @@ def format_car_params(CP):
   return pprint.pformat({k: v for k, v in CP.to_dict().items() if not k.endswith('DEPRECATED')}, indent=2)
 
 
-def report(platform, route, _description, CP, ID, maneuvers):
+def report(platform, route, _description, CP, ID, maneuvers, open_browser=True):
   output_path = Path(__file__).resolve().parent / "longitudinal_reports"
-  output_fn = output_path / f"{platform}_{route.replace('/', '_')}.html"
+  safe_route = re.sub(r'[^A-Za-z0-9._-]+', '_', route).strip('_') or 'route'
+  output_fn = output_path / f"{platform}_{safe_route}.html"
   output_path.mkdir(exist_ok=True)
   target_cross_times = defaultdict(list)
 
@@ -96,8 +99,10 @@ def report(platform, route, _description, CP, ID, maneuvers):
           builder.append(', <strong>not crossed</strong>')
       builder.append('</h3>')
 
-      pitches = [math.degrees(m.orientationNED[1]) for m in carControl]
-      builder.append(f'<h3 style="font-weight: normal">Average pitch: <strong>{sum(pitches) / len(pitches):0.2f} degrees</strong></h3>')
+      pitches = [math.degrees(m.orientationNED[1]) for m in carControl
+                 if len(m.orientationNED) >= 2 and math.isfinite(m.orientationNED[1])]
+      avg_pitch = f"{sum(pitches) / len(pitches):0.2f} degrees" if pitches else "N/A"
+      builder.append(f'<h3 style="font-weight: normal">Average pitch: <strong>{avg_pitch}</strong></h3>')
 
       plt.rcParams['font.size'] = 40
       fig = plt.figure(figsize=(30, 26))
@@ -157,8 +162,9 @@ def report(platform, route, _description, CP, ID, maneuvers):
   with open(output_fn, "w") as f:
     f.write(''.join(builder))
 
-  print(f"\nOpening report: {output_fn}\n")
-  webbrowser.open_new_tab(str(output_fn))
+  print(f"\nWrote report: {output_fn}\n")
+  if open_browser and (sys.platform != 'linux' or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+    webbrowser.open_new_tab(str(output_fn))
 
 
 def get_maneuvers(lr) -> list[tuple[str, list[list]]]:
@@ -188,6 +194,7 @@ if __name__ == '__main__':
   parser = argparse.ArgumentParser(description='Generate longitudinal maneuver report from route')
   parser.add_argument('route', type=str, help='Route name (e.g. 00000000--5f742174be)')
   parser.add_argument('description', type=str, nargs='?')
+  parser.add_argument('--no-open', action='store_true', help='do not launch browser')
 
   args = parser.parse_args()
 
@@ -208,4 +215,4 @@ if __name__ == '__main__':
   platform = CP.carFingerprint
   print('processing report for', platform)
 
-  report(platform, args.route, args.description, CP, ID, get_maneuvers(lr))
+  report(platform, args.route, args.description, CP, ID, get_maneuvers(lr), open_browser=not args.no_open)
